@@ -7,8 +7,9 @@ const logger = createLogger('ProvidusWebhookController');
 
 /**
  * Verify the Providus webhook signature.
- * Providus signs every webhook body with HMAC-SHA512 using your Client Secret.
- * The signature is sent in the X-Auth-Signature header.
+ * Per the Providus "Accounts Collection Service Integration Spec", the X-Auth-Signature header is
+ *   SHA512(ClientId:ClientSecret)   (a static value, NOT an HMAC of the body).
+ * For backward compatibility we also accept HMAC-SHA512(body, ClientSecret).
  *
  * If PROVIDUS_CLIENT_SECRET is not configured, verification is skipped (dev/staging).
  */
@@ -21,17 +22,16 @@ function verifyProvidusSignature(rawBody: string, signature: string | undefined)
   if (!signature) {
     return false;
   }
-  const expected = crypto
-    .createHmac('sha512', secret)
-    .update(rawBody)
-    .digest('hex')
-    .toUpperCase();
-
-  try {
-    return crypto.timingSafeEqual(Buffer.from(signature.toUpperCase()), Buffer.from(expected));
-  } catch {
-    return false;
-  }
+  const clientId = process.env.PROVIDUS_CLIENT_ID || '';
+  const candidates = [
+    crypto.createHash('sha512').update(`${clientId}:${secret}`).digest('hex').toUpperCase(), // Providus spec
+    crypto.createHmac('sha512', secret).update(rawBody).digest('hex').toUpperCase(),         // legacy
+  ];
+  const given = Buffer.from(signature.trim().toUpperCase());
+  return candidates.some((expected) => {
+    const e = Buffer.from(expected);
+    return e.length === given.length && crypto.timingSafeEqual(e, given);
+  });
 }
 
 export class ProvidusWebhookController {

@@ -256,11 +256,14 @@ export class AuthService {
     }
 
     if (!agent.password) {
-      const otpResult = await this.sendOtp({
-        email: agent.email,
-        phoneNumber: agent.phoneNumber || '',
-        purpose: OtpPurpose.AGENT_SET_PASSWORD,
-      });
+      const otpResult = await this.sendOtp(
+        {
+          email: agent.email,
+          phoneNumber: agent.phoneNumber || '',
+          purpose: OtpPurpose.AGENT_SET_PASSWORD,
+        },
+        { waitForDelivery: false },
+      );
 
       const response: AgentPasswordPromptResponse = {
         message: 'Please set your password before attempting to log in using the OTP sent to your email',
@@ -279,11 +282,14 @@ export class AuthService {
       throw new UnauthorizedError('Invalid email or password');
     }
 
-    const otpResult = await this.sendOtp({
-      email: agent.email,
-      phoneNumber: agent.phoneNumber || '',
-      purpose: OtpPurpose.LOGIN,
-    });
+    const otpResult = await this.sendOtp(
+      {
+        email: agent.email,
+        phoneNumber: agent.phoneNumber || '',
+        purpose: OtpPurpose.LOGIN,
+      },
+      { waitForDelivery: false },
+    );
 
     const response: AgentLoginOtpSentResponse = {
       message: 'OTP sent to your email',
@@ -1655,7 +1661,10 @@ export class AuthService {
     };
   }
 
-  async sendOtp(data: OtpRequest): Promise<{ message: string; otp?: string }> {
+  async sendOtp(
+    data: OtpRequest,
+    options: { waitForDelivery?: boolean } = {},
+  ): Promise<{ message: string; otp?: string }> {
     const otp = generateOtp();
     const expiryMinutes = data.purpose === OtpPurpose.AGENT_SET_PASSWORD ? 24 * 60 : OTP_EXPIRY_MINUTES;
     const expiresAt = new Date(Date.now() + expiryMinutes * 60 * 1000);
@@ -1686,42 +1695,49 @@ export class AuthService {
     });
     await redis.setex(otpOnlyKey, expiryMinutes * 60, otpData);
 
-    // Send OTP via email if email address is provided
-    if (data.email) {
-      if (data.purpose === OtpPurpose.AGENT_SET_PASSWORD) {
-        // Special welcome email for new agents
-        const client: any = prisma as any;
-        const agent = await client.agent.findFirst({
-          where: { email: data.email },
-          select: { name: true },
-        });
-        // https://sohcahtoa-test.vercel.app/agent/auth/create-password?email=agentname@yopmail.com&otp=915050
-        const agentBaseUrl = process.env.AGENT_FRONTEND_URL ?? 'https://sohcahtoa-test.vercel.app';
-        const setPasswordUrl = new URL('/agent/auth/create-password', agentBaseUrl);
-        setPasswordUrl.searchParams.set('email', data.email);
-        setPasswordUrl.searchParams.set('otp', otp);
-        await emailService.sendAgentWelcomeEmail(data.email, agent?.name || 'Agent', otp, setPasswordUrl.toString()).catch(e => logger.warn('Failed to send agent welcome email:', e));
+    const deliverOtp = async () => {
+      if (data.email) {
+        if (data.purpose === OtpPurpose.AGENT_SET_PASSWORD) {
+          const client: any = prisma as any;
+          const agent = await client.agent.findFirst({
+            where: { email: data.email },
+            select: { name: true },
+          });
+          const agentBaseUrl = process.env.AGENT_FRONTEND_URL ?? 'https://sohcahtoa-test.vercel.app';
+          const setPasswordUrl = new URL('/agent/auth/create-password', agentBaseUrl);
+          setPasswordUrl.searchParams.set('email', data.email);
+          setPasswordUrl.searchParams.set('otp', otp);
+          await emailService.sendAgentWelcomeEmail(data.email, agent?.name || 'Agent', otp, setPasswordUrl.toString()).catch(e => logger.warn('Failed to send agent welcome email:', e));
+        } else {
+          await emailService.sendOtpEmail(data.email, otp, data.purpose, data.firstName).catch(e => logger.warn('Failed to send OTP email:', e));
+        }
       } else {
-        await emailService.sendOtpEmail(data.email, otp, data.purpose, data.firstName).catch(e => logger.warn('Failed to send OTP email:', e));
+        logger.info('OTP generated for development', {
+          recipient: data.email || data.phoneNumber,
+          otp,
+          purpose: data.purpose,
+        });
       }
-    } else {
-      // Log OTP for development
-      logger.info('OTP generated for development', {
-        recipient: data.email || data.phoneNumber,
-        otp,
-        purpose: data.purpose,
-      });
-    }
 
-    // Send OTP via SMS (Termii) when phone number is available
-    if (data.phoneNumber && process.env.SMS_API_KEY) {
-      try {
-        await smsClient.sendOtp(data.phoneNumber, otp, data.purpose);
-        logger.info('OTP sent via SMS', { phoneNumber: data.phoneNumber, purpose: data.purpose });
-      } catch (smsError: any) {
-        logger.error('Failed to send OTP via SMS', { phoneNumber: data.phoneNumber, error: smsError.message });
-        // Don't throw — OTP is still valid, email may have been sent
+      if (data.phoneNumber && process.env.SMS_API_KEY) {
+        try {
+          await smsClient.sendOtp(data.phoneNumber, otp, data.purpose);
+          logger.info('OTP sent via SMS', { phoneNumber: data.phoneNumber, purpose: data.purpose });
+        } catch (smsError: any) {
+          logger.error('Failed to send OTP via SMS', { phoneNumber: data.phoneNumber, error: smsError.message });
+        }
       }
+    };
+
+    if (options.waitForDelivery === false) {
+      void deliverOtp().catch((error: unknown) => {
+        logger.error('Failed to dispatch OTP notification', {
+          purpose: data.purpose,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    } else {
+      await deliverOtp();
     }
 
     return {
