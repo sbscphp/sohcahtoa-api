@@ -15,13 +15,14 @@ export const initializeRedis = (): Redis => {
       maxRetriesPerRequest: 3,
       enableReadyCheck: true,
       retryStrategy: (times) => {
-        if (times > 10) {
-          logger.error('Redis connection failed after 10 retries');
-          return null; // Stop retrying
+        if (times === 11) {
+          logger.error('Redis connection unavailable after 10 retries; continuing to reconnect');
+        } else if (times <= 10) {
+          const delay = Math.min(times * 100, 3000);
+          logger.info(`Redis retry attempt ${times}, waiting ${delay}ms`);
         }
-        const delay = Math.min(times * 100, 3000);
-        logger.info(`Redis retry attempt ${times}, waiting ${delay}ms`);
-        return delay;
+
+        return Math.min(times * 100, 30000);
       },
       reconnectOnError: (err) => {
         logger.warn('Redis reconnect on error:', err.message);
