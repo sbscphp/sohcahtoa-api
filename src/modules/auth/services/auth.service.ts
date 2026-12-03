@@ -59,6 +59,38 @@ const OTP_EXPIRY_MINUTES = parseInt(process.env.OTP_EXPIRY_MINUTES || '5');
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCK_DURATION_MINUTES = 30;
 
+function logOtpCacheError(operation: string, error: unknown): void {
+  logger.warn('OTP Redis cache operation failed; continuing with database storage', {
+    operation,
+    error: error instanceof Error ? error.message : String(error),
+  });
+}
+
+async function setOtpCache(key: string, ttl: number, value: string): Promise<void> {
+  try {
+    await redis.setex(key, ttl, value);
+  } catch (error) {
+    logOtpCacheError('set', error);
+  }
+}
+
+async function getOtpCache(key: string): Promise<string | null> {
+  try {
+    return await redis.get(key);
+  } catch (error) {
+    logOtpCacheError('get', error);
+    return null;
+  }
+}
+
+async function deleteOtpCache(key: string): Promise<void> {
+  try {
+    await redis.del(key);
+  } catch (error) {
+    logOtpCacheError('delete', error);
+  }
+}
+
 // Case/whitespace-insensitive comparison, used to cross-check customer-submitted
 // identity fields (name, bvn) against NIBSS's verified BVN record.
 function fieldsMatch(a: string, b: string): boolean {
@@ -1683,7 +1715,7 @@ export class AuthService {
     // Cache OTP in Redis for faster validation
     // Store with both email/phone key and OTP-only key for flexible validation
     const cacheKey = `otp:${data.email || data.phoneNumber}:${data.purpose}`;
-    await redis.setex(cacheKey, expiryMinutes * 60, otp);
+    await setOtpCache(cacheKey, expiryMinutes * 60, otp);
 
     // Also store with OTP code as key for validation without email/phone
     const otpOnlyKey = `otp:code:${otp}:${data.purpose}`;
@@ -1693,7 +1725,7 @@ export class AuthService {
       otp,
       purpose: data.purpose,
     });
-    await redis.setex(otpOnlyKey, expiryMinutes * 60, otpData);
+    await setOtpCache(otpOnlyKey, expiryMinutes * 60, otpData);
 
     const deliverOtp = async () => {
       if (data.email) {
@@ -1752,19 +1784,19 @@ export class AuthService {
     // If email not provided, look up by OTP code
     if (!email) {
       const otpOnlyKey = `otp:code:${data.otp}:${data.purpose}`;
-      const otpDataStr = await redis.get(otpOnlyKey);
+      const otpDataStr = await getOtpCache(otpOnlyKey);
 
       if (otpDataStr) {
         const otpData = JSON.parse(otpDataStr);
         email = otpData.email;
 
         // Delete the OTP-only key
-        await redis.del(otpOnlyKey);
+        await deleteOtpCache(otpOnlyKey);
 
         // Also delete the email/phone key if it exists
         if (email) {
           const cacheKey = `otp:${email}:${data.purpose}`;
-          await redis.del(cacheKey);
+          await deleteOtpCache(cacheKey);
         }
 
         // Mark OTP as used in database
@@ -1787,15 +1819,15 @@ export class AuthService {
     // Check Redis cache with email if provided
     if (email) {
       const cacheKey = `otp:${email}:${data.purpose}`;
-      const cachedOtp = await redis.get(cacheKey);
+      const cachedOtp = await getOtpCache(cacheKey);
 
       if (cachedOtp && cachedOtp === data.otp) {
         // Mark OTP as used
-        await redis.del(cacheKey);
+        await deleteOtpCache(cacheKey);
 
         // Also delete OTP-only key
         const otpOnlyKey = `otp:code:${data.otp}:${data.purpose}`;
-        await redis.del(otpOnlyKey);
+        await deleteOtpCache(otpOnlyKey);
 
         await prisma.otpLog.updateMany({
           where: {
