@@ -10,7 +10,7 @@ const logger = createLogger("Permissions");
 type Action = "view" | "edit" | "create" | "delete" | "export";
 
 interface PermissionSpec {
-  module: string;
+  module: string | string[];
   feature: string;
   action: Action | Action[];
 }
@@ -152,7 +152,7 @@ export const requirePermission =
         return next();
       }
 
-      const mod = normalizeModule(module);
+      const modules = (Array.isArray(module) ? module : [module]).map(normalizeModule);
       const feat = normalizeFeature(feature);
       const actions = Array.isArray(action) ? action : [action];
       const sanitized = actions
@@ -218,17 +218,18 @@ export const requirePermission =
       parseJsonPermissions((user as any)?.permissions);
 
       const ok = sanitized.some((a) => {
-        return (
-          allowed.has(`${mod}|${feat}|${a}`) ||
-          allowed.has(`${mod}|MODULE|${a}`) ||
-          allowed.has(`${mod}|*|${a}`)
+        return modules.some(
+          (mod) =>
+            allowed.has(`${mod}|${feat}|${a}`) ||
+            allowed.has(`${mod}|MODULE|${a}`) ||
+            allowed.has(`${mod}|*|${a}`),
         );
       });
 
       if (!ok) {
         logger.warn("Permission denied", {
           userId: adminId,
-          module: mod,
+          module: modules,
           feature: feat,
           actions: sanitized,
         });
@@ -240,4 +241,3 @@ export const requirePermission =
       return next(new ForbiddenError("Insufficient permissions"));
     }
   };
-

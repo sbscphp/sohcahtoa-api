@@ -477,7 +477,7 @@ FxInventoryRouter.post(
 FxInventoryRouter.get(
   "/agents",
   authenticate,
-  requirePermission({ module: "FX_INVENTORY", feature: "MODULE", action: "view" }),
+  requirePermission({ module: ["FX_INVENTORY", "AGENTS", "OUTLET"], feature: "MODULE", action: "view" }),
   fxInventoryController.listAgents
 );
 
@@ -504,7 +504,7 @@ FxInventoryRouter.get(
 FxInventoryRouter.get(
   "/agents/export",
   authenticate,
-  requirePermission({ module: "FX_INVENTORY", feature: "MODULE", action: "export" }),
+  requirePermission({ module: ["FX_INVENTORY", "AGENTS", "OUTLET"], feature: "MODULE", action: "export" }),
   fxInventoryController.exportAgents
 );
 
@@ -542,7 +542,7 @@ FxInventoryRouter.get(
 FxInventoryRouter.get(
   "/agents/:agentId/overview",
   authenticate,
-  requirePermission({ module: "FX_INVENTORY", feature: "MODULE", action: "view" }),
+  requirePermission({ module: ["FX_INVENTORY", "AGENTS", "OUTLET"], feature: "MODULE", action: "view" }),
   fxInventoryController.getAgentOverview
 );
 
@@ -583,7 +583,7 @@ FxInventoryRouter.get(
 FxInventoryRouter.get(
   "/agents/:agentId/inventory-position",
   authenticate,
-  requirePermission({ module: "FX_INVENTORY", feature: "MODULE", action: "view" }),
+  requirePermission({ module: ["FX_INVENTORY", "AGENTS", "OUTLET"], feature: "MODULE", action: "view" }),
   fxInventoryController.getAgentInventoryPosition
 );
 
@@ -620,7 +620,7 @@ FxInventoryRouter.get(
 FxInventoryRouter.get(
   "/agents/:agentId/inventory-position/export",
   authenticate,
-  requirePermission({ module: "FX_INVENTORY", feature: "MODULE", action: "export" }),
+  requirePermission({ module: ["FX_INVENTORY", "AGENTS", "OUTLET"], feature: "MODULE", action: "export" }),
   fxInventoryController.exportAgentInventoryPosition
 );
 
@@ -657,7 +657,7 @@ FxInventoryRouter.get(
 FxInventoryRouter.post(
   "/agents/:agentId/physical-count",
   authenticate,
-  requirePermission({ module: "FX_INVENTORY", feature: "MODULE", action: "edit" }),
+  requirePermission({ module: ["FX_INVENTORY", "AGENTS", "OUTLET"], feature: "MODULE", action: "edit" }),
   fxInventoryController.recordPhysicalCount
 );
 

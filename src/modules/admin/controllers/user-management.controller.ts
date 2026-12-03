@@ -418,6 +418,7 @@ class UserManagementController {
             "AUDIT_TRAIL",
             "DASHBOARD",
             "AGENT",
+            "FX_INVENTORY",
             "PICKUP_STATIONS",
             "TRANSIENT_WALLET",
             "USER_MANAGEMENT"
