@@ -1739,7 +1739,13 @@ export class AuthService {
           const setPasswordUrl = new URL('/agent/auth/create-password', agentBaseUrl);
           setPasswordUrl.searchParams.set('email', data.email);
           setPasswordUrl.searchParams.set('otp', otp);
-          await emailService.sendAgentWelcomeEmail(data.email, agent?.name || 'Agent', otp, setPasswordUrl.toString()).catch(e => logger.warn('Failed to send agent welcome email:', e));
+          const sent = await emailService.sendAgentWelcomeEmail(data.email, agent?.name || 'Agent', otp, setPasswordUrl.toString()).catch(e => {
+            logger.warn('Failed to send agent welcome email:', e);
+            return false;
+          });
+          if (!sent) {
+            logger.warn('Agent welcome email was not delivered', { email: data.email });
+          }
         } else {
           await emailService.sendOtpEmail(data.email, otp, data.purpose, data.firstName).catch(e => logger.warn('Failed to send OTP email:', e));
         }

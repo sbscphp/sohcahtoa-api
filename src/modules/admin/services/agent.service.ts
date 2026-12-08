@@ -489,7 +489,7 @@ class AgentService {
       phoneNumber: created.phoneNumber || '',
       purpose: OtpPurpose.AGENT_SET_PASSWORD
     }).then(() => {
-      logger.info('Agent welcome email sent', { email: created.email });
+      logger.info('Agent setup OTP dispatch completed', { email: created.email });
     }).catch(err => {
       logger.error('Failed to send agent welcome email', { email: created.email, error: err?.message || err });
     });

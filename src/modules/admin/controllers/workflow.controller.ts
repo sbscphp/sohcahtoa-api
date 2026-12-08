@@ -1,9 +1,38 @@
 import { Request, Response } from "express";
 import { asyncHandler } from "../../../shared/middleware";
 import { successResponse, streamCsv } from "../../../shared/utils";
+import { ActionType } from "../../../shared/types/action-type";
+import { auditTrailService } from "../services/audit-trail.service";
 import { workflowService } from "../services/workflow.service";
 
 class WorkflowController {
+  private async logConfigurationChange(
+    req: Request,
+    actionType: ActionType,
+    resourceType: string,
+    resourceId: string,
+    previousState: unknown,
+    newState: unknown,
+  ) {
+    const adminId = (req as any).user?.userId as string | undefined;
+    if (!adminId) {
+      throw new Error("Authenticated admin context is missing");
+    }
+
+    await auditTrailService.logAction({
+      adminId,
+      actionType,
+      actionLabel: String(actionType).replace(/_/g, " "),
+      resourceType: "WORKFLOW",
+      resourceId,
+      previousState,
+      newState,
+      metadata: { resourceType },
+      ipAddress: req.ip,
+      userAgent: req.get("user-agent") || undefined,
+    });
+  }
+
   stats = asyncHandler(async (_req: Request, res: Response) => {
     const result = await workflowService.stats();
     res.json(successResponse(result));
@@ -40,12 +69,30 @@ class WorkflowController {
   createTemplate = asyncHandler(async (req: Request, res: Response) => {
     const user = (req as any).user;
     const result = await workflowService.createTemplate(req.body, user?.userId);
+    const current = await workflowService.getTemplate(result.id);
+    await this.logConfigurationChange(
+      req,
+      ActionType.WORKFLOW_CREATE,
+      "WORKFLOW_TEMPLATE",
+      result.id,
+      null,
+      current,
+    );
     res.json(successResponse(result));
   });
 
   saveDraft = asyncHandler(async (req: Request, res: Response) => {
     const user = (req as any).user;
     const result = await workflowService.saveDraft(req.body, user?.userId);
+    const current = await workflowService.getTemplate(result.id);
+    await this.logConfigurationChange(
+      req,
+      ActionType.WORKFLOW_DRAFT_SAVE,
+      "WORKFLOW_TEMPLATE",
+      result.id,
+      null,
+      current,
+    );
     res.json(successResponse(result));
   });
 
@@ -63,12 +110,32 @@ class WorkflowController {
   });
 
   updateTemplate = asyncHandler(async (req: Request, res: Response) => {
+    const previous = await workflowService.getTemplate(req.params.id);
     const result = await workflowService.updateTemplate(req.params.id, req.body);
+    const current = await workflowService.getTemplate(req.params.id);
+    await this.logConfigurationChange(
+      req,
+      ActionType.WORKFLOW_UPDATE,
+      "WORKFLOW_TEMPLATE",
+      req.params.id,
+      previous,
+      current,
+    );
     res.json(successResponse(result));
   });
 
   publishTemplate = asyncHandler(async (req: Request, res: Response) => {
+    const previous = await workflowService.getTemplate(req.params.id);
     const result = await workflowService.publishTemplate(req.params.id);
+    const current = await workflowService.getTemplate(req.params.id);
+    await this.logConfigurationChange(
+      req,
+      ActionType.WORKFLOW_PUBLISH,
+      "WORKFLOW_TEMPLATE",
+      req.params.id,
+      previous,
+      current,
+    );
     res.json(successResponse(result));
   });
 
@@ -87,12 +154,32 @@ class WorkflowController {
   });
 
   activateTemplate = asyncHandler(async (req: Request, res: Response) => {
+    const previous = await workflowService.getTemplate(req.params.id);
     const result = await workflowService.setTemplateStatus(req.params.id, "ACTIVATE");
+    const current = await workflowService.getTemplate(req.params.id);
+    await this.logConfigurationChange(
+      req,
+      ActionType.WORKFLOW_ACTIVATE,
+      "WORKFLOW_TEMPLATE",
+      req.params.id,
+      previous,
+      current,
+    );
     res.json(successResponse(result));
   });
 
   deactivateTemplate = asyncHandler(async (req: Request, res: Response) => {
+    const previous = await workflowService.getTemplate(req.params.id);
     const result = await workflowService.setTemplateStatus(req.params.id, "DEACTIVATE");
+    const current = await workflowService.getTemplate(req.params.id);
+    await this.logConfigurationChange(
+      req,
+      ActionType.WORKFLOW_DEACTIVATE,
+      "WORKFLOW_TEMPLATE",
+      req.params.id,
+      previous,
+      current,
+    );
     res.json(successResponse(result));
   });
 
@@ -112,17 +199,43 @@ class WorkflowController {
   createStageType = asyncHandler(async (req: Request, res: Response) => {
     const { name, description } = req.body;
     const result = await workflowService.createStageType(name, description);
+    await this.logConfigurationChange(
+      req,
+      ActionType.WORKFLOW_STAGE_TYPE_CREATE,
+      "WORKFLOW_STAGE_TYPE",
+      result.id,
+      null,
+      result,
+    );
     res.json(successResponse(result));
   });
 
   updateStageType = asyncHandler(async (req: Request, res: Response) => {
     const { name, description } = req.body;
+    const previous = (await workflowService.listStageTypes()).find((type: any) => type.id === req.params.id);
     const result = await workflowService.updateStageType(req.params.id, name, description);
+    await this.logConfigurationChange(
+      req,
+      ActionType.WORKFLOW_STAGE_TYPE_UPDATE,
+      "WORKFLOW_STAGE_TYPE",
+      req.params.id,
+      previous || null,
+      result,
+    );
     res.json(successResponse(result));
   });
 
   deleteStageType = asyncHandler(async (req: Request, res: Response) => {
+    const previous = (await workflowService.listStageTypes()).find((type: any) => type.id === req.params.id);
     const result = await workflowService.deleteStageType(req.params.id);
+    await this.logConfigurationChange(
+      req,
+      ActionType.WORKFLOW_STAGE_TYPE_DELETE,
+      "WORKFLOW_STAGE_TYPE",
+      req.params.id,
+      previous || result,
+      null,
+    );
     res.json(successResponse(result));
   });
 }

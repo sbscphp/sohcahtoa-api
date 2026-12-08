@@ -277,7 +277,7 @@ class EmailService {
 
   async sendAgentWelcomeEmail(email: string, fullName: string, otp: string, setPasswordUrl: string): Promise<boolean> {
     const shared = sharedVars(email, fullName.split(' ')[0]);
-    const result = await this.sendTemplate(email, 'agentWelcome', {
+    const sent = await this.sendTemplate(email, 'agentWelcome', {
       ...shared,
       full_name:        fullName,
       otp,
@@ -286,10 +286,13 @@ class EmailService {
       subject: 'Welcome to SohCahToa - Complete Your Agent Setup',
       text: `Welcome to SohCahToa, ${fullName}! Your agent account has been created. Your verification code to set your password is: ${otp}. Set your password here: ${setPasswordUrl}. This code expires in 24 hours.`,
     });
-    if (!result) {
-      console.error(`[EmailService] sendAgentWelcomeEmail failed for ${email} — template send returned false`);
+    if (sent) {
+      return true;
     }
-    return result;
+
+    otpLogger.warn('Agent welcome template unavailable; falling back to Termii OTP email', { to: email });
+    const fallback = await emailClient.sendOtpEmail(email, otp);
+    return fallback.success;
   }
 
   // ── Admin welcome email ──────────────────────────────────────────────────
