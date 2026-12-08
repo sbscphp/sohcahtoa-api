@@ -120,12 +120,12 @@ router.get("/disbursements", agentFxInventoryController.listMyDisbursements);
  * @swagger
  * /api/agent/fx-inventory/disbursements/{id}/confirm-receipt:
  *   post:
- *     summary: Confirm Receipt - Agent confirms physically receiving an approved disbursement
+ *     summary: Legacy receipt confirmation for pre-update approved disbursements
  *     description: |
- *       Available on a disbursement tile only while status is APPROVED (admin has approved,
- *       awaiting your confirmation). Confirming applies the amount to your cash balance and
- *       decreases the branch's FX inventory, then marks the disbursement COMPLETED. Once
- *       confirmed, this action is no longer available for that disbursement.
+ *       New disbursements update HQ inventory and agent cash balance atomically when the final
+ *       admin approval is recorded. This endpoint remains for disbursements approved before that
+ *       behavior was deployed.
+ *     deprecated: true
  *     tags: [Agent FX Inventory]
  *     security:
  *       - bearerAuth: []

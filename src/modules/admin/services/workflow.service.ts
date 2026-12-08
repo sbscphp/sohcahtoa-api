@@ -300,7 +300,9 @@ export class WorkflowService {
       const typeUpper = (payload.type || "").toUpperCase();
       const actionUpper = (payload.action || "").toUpperCase();
       const nameUpper = (payload.name || "").toUpperCase();
-      if (typeUpper === "DISBURSEMENT" || actionUpper.includes("DISBURSEMENT") || nameUpper.includes("DISBURSEMENT")) {
+      if (typeUpper === "FX_CASH_DISBURSEMENT" || actionUpper.includes("FX_CASH_DISBURSEMENT") || nameUpper.includes("FX_CASH_DISBURSEMENT")) {
+        approvalType = ApprovalType.FX_CASH_DISBURSEMENT;
+      } else if (typeUpper === "DISBURSEMENT" || actionUpper.includes("DISBURSEMENT") || nameUpper.includes("DISBURSEMENT")) {
         approvalType = ApprovalType.DISBURSEMENT;
       } else if (typeUpper === "REFUND" || actionUpper.includes("REFUND") || nameUpper.includes("REFUND")) {
         approvalType = ApprovalType.REFUND;
@@ -382,7 +384,9 @@ export class WorkflowService {
       const typeUpper = (payload.type || "").toUpperCase();
       const actionUpper = (payload.action || "").toUpperCase();
       const nameUpper = (payload.name || "").toUpperCase();
-      if (typeUpper === "DISBURSEMENT" || actionUpper.includes("DISBURSEMENT") || nameUpper.includes("DISBURSEMENT")) {
+      if (typeUpper === "FX_CASH_DISBURSEMENT" || actionUpper.includes("FX_CASH_DISBURSEMENT") || nameUpper.includes("FX_CASH_DISBURSEMENT")) {
+        approvalType = ApprovalType.FX_CASH_DISBURSEMENT;
+      } else if (typeUpper === "DISBURSEMENT" || actionUpper.includes("DISBURSEMENT") || nameUpper.includes("DISBURSEMENT")) {
         approvalType = ApprovalType.DISBURSEMENT;
       } else if (typeUpper === "REFUND" || actionUpper.includes("REFUND") || nameUpper.includes("REFUND")) {
         approvalType = ApprovalType.REFUND;
@@ -549,7 +553,9 @@ export class WorkflowService {
       const typeUpper = (payload.type || "").toUpperCase();
       const actionUpper = (payload.action || "").toUpperCase();
       const nameUpper = (payload.name || "").toUpperCase();
-      if (typeUpper === "DISBURSEMENT" || actionUpper.includes("DISBURSEMENT") || nameUpper.includes("DISBURSEMENT")) {
+      if (typeUpper === "FX_CASH_DISBURSEMENT" || actionUpper.includes("FX_CASH_DISBURSEMENT") || nameUpper.includes("FX_CASH_DISBURSEMENT")) {
+        approvalType = ApprovalType.FX_CASH_DISBURSEMENT;
+      } else if (typeUpper === "DISBURSEMENT" || actionUpper.includes("DISBURSEMENT") || nameUpper.includes("DISBURSEMENT")) {
         approvalType = ApprovalType.DISBURSEMENT;
       } else if (typeUpper === "REFUND" || actionUpper.includes("REFUND") || nameUpper.includes("REFUND")) {
         approvalType = ApprovalType.REFUND;

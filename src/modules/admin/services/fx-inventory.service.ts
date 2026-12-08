@@ -70,7 +70,7 @@ class FxInventoryService {
       totalDisbursements: sum(disbursementsByStatus),
       totalLodgments: sum(lodgmentsByStatus),
       pendingApprovals: disbursementsByStatus.PENDING_APPROVAL ?? 0,
-      approvedDisbursements: disbursementsByStatus.APPROVED ?? 0,
+      approvedDisbursements: (disbursementsByStatus.APPROVED ?? 0) + (disbursementsByStatus.COMPLETED ?? 0),
       disbursementsByStatus,
       lodgmentsByStatus,
     };
@@ -119,24 +119,24 @@ class FxInventoryService {
     };
   }
 
-  // ── Balance mutation helper (read-then-batch-write, mirrors wallet.service.ts) ──
+  // ── Balance mutation helpers ──────────────────────────────────────────────
 
   private async getOrCreateInventoryBalanceRow(tx: any, branchId: string, currency: string) {
-    const existing = await tx.fxInventoryBalance.findUnique({ where: { branchId_currency: { branchId, currency } } });
-    if (existing) return existing;
-    return tx.fxInventoryBalance.create({ data: { branchId, currency, balance: 0 } });
+    return tx.fxInventoryBalance.upsert({
+      where: { branchId_currency: { branchId, currency } },
+      update: {},
+      create: { branchId, currency, balance: 0 },
+    });
   }
 
   private async getOrCreateAgentCashBalanceRow(tx: any, agentId: string, currency: string) {
-    const existing = await tx.agentCashBalance.findUnique({ where: { agentId_currency: { agentId, currency } } });
-    if (existing) return existing;
-    return tx.agentCashBalance.create({ data: { agentId, currency, balance: 0 } });
+    return tx.agentCashBalance.upsert({
+      where: { agentId_currency: { agentId, currency } },
+      update: {},
+      create: { agentId, currency, balance: 0 },
+    });
   }
 
-  /**
-   * Applies the balance-mutating side of a disbursement: inventory decreases, agent balance increases.
-   * Must only be called once a disbursement is truly approved (final stage, or auto-approved).
-   */
   /**
    * Converts an amount to its NGN equivalent for approval-matrix matching.
    * The disbursement amount/currency itself is unaffected — this is only
@@ -150,27 +150,37 @@ class FxInventoryService {
     return amount * rate;
   }
 
-  /**
-   * Applies the balance-mutating side of an approved disbursement. Called only once
-   * the AGENT confirms receipt of the cash — not at admin approval time — since the
-   * cash hasn't actually changed hands until then.
-   */
-  async applyDisbursementToBalances(disbursement: { id: string; branchId: string; agentId: string; currency: string; amount: number }) {
-    // Balance rows may not exist yet — create them first, outside the batched array
-    // (Prisma's array-form $transaction can't run dependent reads between writes).
-    const [inventoryBalance, agentBalance] = await Promise.all([
-      this.getOrCreateInventoryBalanceRow(prisma, disbursement.branchId, disbursement.currency),
-      this.getOrCreateAgentCashBalanceRow(prisma, disbursement.agentId, disbursement.currency),
+  private async applyDisbursementToBalancesInTransaction(
+    tx: any,
+    disbursement: { id: string; branchId: string; agentId: string; currency: string; amount: number },
+  ) {
+    const inventoryBalance = await this.getOrCreateInventoryBalanceRow(tx, disbursement.branchId, disbursement.currency);
+    const agentBalance = await this.getOrCreateAgentCashBalanceRow(tx, disbursement.agentId, disbursement.currency);
+
+    const inventoryUpdate = await tx.fxInventoryBalance.updateMany({
+      where: { id: inventoryBalance.id, balance: { gte: disbursement.amount } },
+      data: { balance: { decrement: disbursement.amount } },
+    });
+    if (inventoryUpdate.count === 0) {
+      throw new ValidationError(`Insufficient ${disbursement.currency} inventory to approve this disbursement`);
+    }
+
+    await tx.agentCashBalance.update({
+      where: { id: agentBalance.id },
+      data: { balance: { increment: disbursement.amount } },
+    });
+
+    const [inventoryAfterRow, agentAfterRow] = await Promise.all([
+      tx.fxInventoryBalance.findUnique({ where: { id: inventoryBalance.id }, select: { balance: true } }),
+      tx.agentCashBalance.findUnique({ where: { id: agentBalance.id }, select: { balance: true } }),
     ]);
+    const invAfter = Number(inventoryAfterRow.balance);
+    const agentAfter = Number(agentAfterRow.balance);
+    const invBefore = invAfter + disbursement.amount;
+    const agentBefore = agentAfter - disbursement.amount;
 
-    const invBefore = Number(inventoryBalance.balance);
-    const invAfter = invBefore - disbursement.amount;
-    const agentBefore = Number(agentBalance.balance);
-    const agentAfter = agentBefore + disbursement.amount;
-
-    await prisma.$transaction([
-      prisma.fxInventoryBalance.update({ where: { id: inventoryBalance.id }, data: { balance: invAfter } }),
-      prisma.fxInventoryEntry.create({
+    await Promise.all([
+      tx.fxInventoryEntry.create({
         data: {
           balanceId: inventoryBalance.id,
           branchId: disbursement.branchId,
@@ -183,8 +193,7 @@ class FxInventoryService {
           sourceId: disbursement.id,
         },
       }),
-      prisma.agentCashBalance.update({ where: { id: agentBalance.id }, data: { balance: agentAfter } }),
-      prisma.agentCashEntry.create({
+      tx.agentCashEntry.create({
         data: {
           agentBalanceId: agentBalance.id,
           agentId: disbursement.agentId,
@@ -200,26 +209,64 @@ class FxInventoryService {
     ]);
   }
 
+  async confirmDisbursementReceipt(
+    disbursement: { id: string; branchId: string; agentId: string; currency: string; amount: number },
+    performedBy: string,
+  ) {
+    return prisma.$transaction(async (tx: any) => {
+      const result = await tx.cashDisbursement.updateMany({
+        where: { id: disbursement.id, agentId: disbursement.agentId, status: "APPROVED" },
+        data: { status: "COMPLETED", receiptConfirmedAt: new Date() },
+      });
+      if (result.count === 0) {
+        throw new ValidationError("Disbursement state changed concurrently — please refresh and retry");
+      }
+
+      await this.applyDisbursementToBalancesInTransaction(tx, disbursement);
+      await tx.cashDisbursementHistory.create({
+        data: { disbursementId: disbursement.id, action: "RECEIPT_CONFIRMED", performedBy },
+      });
+      return tx.cashDisbursement.findUnique({ where: { id: disbursement.id } });
+    });
+  }
+
   /**
    * Applies the balance-mutating side of a lodgment confirmation: agent balance decreases, inventory increases.
    * Uses the admin-confirmed amount, not the agent-stated amount.
    */
-  private async applyLodgmentToBalances(lodgment: { id: string; branchId: string; agentId: string; currency: string; confirmedAmount: number; statedAmount: number; varianceAmount: number }) {
-    const [agentBalance, inventoryBalance] = await Promise.all([
-      this.getOrCreateAgentCashBalanceRow(prisma, lodgment.agentId, lodgment.currency),
-      this.getOrCreateInventoryBalanceRow(prisma, lodgment.branchId, lodgment.currency),
-    ]);
+  private async applyLodgmentToBalancesInTransaction(
+    tx: any,
+    lodgment: { id: string; branchId: string; agentId: string; currency: string; confirmedAmount: number; statedAmount: number; varianceAmount: number },
+  ) {
+    const inventoryBalance = await this.getOrCreateInventoryBalanceRow(tx, lodgment.branchId, lodgment.currency);
+    const agentBalance = await this.getOrCreateAgentCashBalanceRow(tx, lodgment.agentId, lodgment.currency);
 
-    const agentBefore = Number(agentBalance.balance);
-    const agentAfter = agentBefore - lodgment.confirmedAmount;
-    const invBefore = Number(inventoryBalance.balance);
-    const invAfter = invBefore + lodgment.confirmedAmount;
+    await tx.fxInventoryBalance.update({
+      where: { id: inventoryBalance.id },
+      data: { balance: { increment: lodgment.confirmedAmount } },
+    });
+
+    const agentUpdate = await tx.agentCashBalance.updateMany({
+      where: { id: agentBalance.id, balance: { gte: lodgment.confirmedAmount } },
+      data: { balance: { decrement: lodgment.confirmedAmount } },
+    });
+    if (agentUpdate.count === 0) {
+      throw new ValidationError(`Insufficient ${lodgment.currency} cash balance to confirm this lodgment`);
+    }
+
+    const [agentAfterRow, inventoryAfterRow] = await Promise.all([
+      tx.agentCashBalance.findUnique({ where: { id: agentBalance.id }, select: { balance: true } }),
+      tx.fxInventoryBalance.findUnique({ where: { id: inventoryBalance.id }, select: { balance: true } }),
+    ]);
+    const agentAfter = Number(agentAfterRow.balance);
+    const invAfter = Number(inventoryAfterRow.balance);
+    const agentBefore = agentAfter + lodgment.confirmedAmount;
+    const invBefore = invAfter - lodgment.confirmedAmount;
 
     const metadata = { statedAmount: lodgment.statedAmount, varianceAmount: lodgment.varianceAmount };
 
-    await prisma.$transaction([
-      prisma.agentCashBalance.update({ where: { id: agentBalance.id }, data: { balance: agentAfter } }),
-      prisma.agentCashEntry.create({
+    await Promise.all([
+      tx.agentCashEntry.create({
         data: {
           agentBalanceId: agentBalance.id,
           agentId: lodgment.agentId,
@@ -233,8 +280,7 @@ class FxInventoryService {
           metadata,
         },
       }),
-      prisma.fxInventoryBalance.update({ where: { id: inventoryBalance.id }, data: { balance: invAfter } }),
-      prisma.fxInventoryEntry.create({
+      tx.fxInventoryEntry.create({
         data: {
           balanceId: inventoryBalance.id,
           branchId: lodgment.branchId,
@@ -254,7 +300,9 @@ class FxInventoryService {
   // ── Cash Disbursement: Admin -> Agent ─────────────────────────────────────
 
   async initiateDisbursement(adminId: string, payload: { agentId: string; currency: string; amount: number; purpose?: string }) {
-    const { agentId, currency, purpose } = payload;
+    const { agentId, purpose } = payload;
+    const currency = payload.currency?.trim().toUpperCase();
+    if (!currency) throw new ValidationError("currency is required");
     const amount = Number(payload.amount);
 
     if (!amount || isNaN(amount) || amount <= 0) {
@@ -277,22 +325,30 @@ class FxInventoryService {
     const template = await workflowService.findApplicableWorkflow({ approvalType: "FX_CASH_DISBURSEMENT", amount: ngnEquivalent });
 
     if (!template || !template.stages?.length) {
-      // No workflow configured — admin side auto-approved. Balances are still NOT
-      // applied yet: the agent must confirm receipt of the physical cash first.
-      const disbursement = await prisma.cashDisbursement.create({
-        data: {
-          referenceNumber,
-          agentId,
-          branchId: agent.branchId,
-          currency,
-          amount,
-          purpose: purpose || null,
-          status: "APPROVED",
-          initiatedBy: adminId,
-          autoApproved: true,
-          approvedAt: new Date(),
-          history: { create: { action: "AUTO_APPROVED", performedBy: adminId } },
-        },
+      const disbursement = await prisma.$transaction(async (tx: any) => {
+        const created = await tx.cashDisbursement.create({
+          data: {
+            referenceNumber,
+            agentId,
+            branchId: agent.branchId,
+            currency,
+            amount,
+            purpose: purpose || null,
+            status: "COMPLETED",
+            initiatedBy: adminId,
+            autoApproved: true,
+            approvedAt: new Date(),
+            history: { create: { action: "AUTO_APPROVED", performedBy: adminId } },
+          },
+        });
+        await this.applyDisbursementToBalancesInTransaction(tx, {
+          id: created.id,
+          branchId: created.branchId,
+          agentId: created.agentId,
+          currency: created.currency,
+          amount: Number(created.amount),
+        });
+        return created;
       });
 
       await auditTrailService.logAction({
@@ -300,7 +356,7 @@ class FxInventoryService {
         actionType: ActionType.FX_DISBURSEMENT_INITIATE,
         resourceType: "CashDisbursement",
         resourceId: disbursement.id,
-        newState: { status: "APPROVED", autoApproved: true, amount, currency },
+        newState: { status: "COMPLETED", autoApproved: true, amount, currency },
       });
 
       eventBus.publish(EventTypes.FX_DISBURSEMENT_APPROVED, { disbursementId: disbursement.id, agentId, initiatedBy: adminId, approvedBy: null });
@@ -606,24 +662,30 @@ class FxInventoryService {
       return { message: `Stage "${currentStage.name}" approved. Advanced to next stage.`, isFinalApproval: false };
     }
 
-    const result = await prisma.cashDisbursement.updateMany({
-      where: { id, currentStageId: disbursement.currentStageId, status: "PENDING_APPROVAL" },
-      data: { status: "APPROVED", approvedBy: adminId, approvedAt: new Date(), decisionReason: reason || null, currentStageId: null },
+    await prisma.$transaction(async (tx: any) => {
+      const result = await tx.cashDisbursement.updateMany({
+        where: { id, currentStageId: disbursement.currentStageId, status: "PENDING_APPROVAL" },
+        data: { status: "COMPLETED", approvedBy: adminId, approvedAt: new Date(), decisionReason: reason || null, currentStageId: null },
+      });
+      if (result.count === 0) throw new ValidationError("Disbursement state changed concurrently — please refresh and retry");
+
+      await this.applyDisbursementToBalancesInTransaction(tx, {
+        id: disbursement.id,
+        branchId: disbursement.branchId,
+        agentId: disbursement.agentId,
+        currency: disbursement.currency,
+        amount: Number(disbursement.amount),
+      });
+      await tx.cashDisbursementHistory.create({ data: { disbursementId: id, action: "APPROVED", performedBy: adminId, reason } });
     });
-    if (result.count === 0) throw new ValidationError("Disbursement state changed concurrently — please refresh and retry");
-
-    await prisma.cashDisbursementHistory.create({ data: { disbursementId: id, action: "APPROVED", performedBy: adminId, reason } });
-
-    // Balances are NOT applied here — only once the agent confirms receipt of the
-    // physical cash (see agent-fx-inventory.service.ts#confirmReceipt).
     await auditTrailService.logAction({
       adminId, actionType: ActionType.FX_DISBURSEMENT_APPROVE, resourceType: "CashDisbursement", resourceId: id,
-      newState: { status: "APPROVED" }, reason,
+      newState: { status: "COMPLETED", balancesUpdated: true }, reason,
     });
 
     eventBus.publish(EventTypes.FX_DISBURSEMENT_APPROVED, { disbursementId: id, agentId: disbursement.agentId, initiatedBy: disbursement.initiatedBy, approvedBy: adminId });
 
-    return { message: "Cash disbursement approved. Awaiting agent confirmation of receipt.", isFinalApproval: true };
+    return { message: "Cash disbursement approved and balances updated.", isFinalApproval: true };
   }
 
   async rejectDisbursement(id: string, adminId: string, reason: string) {
@@ -714,21 +776,27 @@ class FxInventoryService {
     }
     const varianceAmount = Math.round((finalAmount - statedAmount) * 100) / 100;
 
-    const updated = await prisma.cashLodgment.update({
-      where: { id },
-      data: {
-        status: "CONFIRMED",
-        confirmedAmount: finalAmount,
-        varianceAmount,
-        confirmedBy: adminId,
-        confirmedAt: new Date(),
-        decisionReason: reason || null,
-      },
-    });
+    const updated = await prisma.$transaction(async (tx: any) => {
+      const result = await tx.cashLodgment.updateMany({
+        where: { id, status: "PENDING_VERIFICATION" },
+        data: {
+          status: "CONFIRMED",
+          confirmedAmount: finalAmount,
+          varianceAmount,
+          confirmedBy: adminId,
+          confirmedAt: new Date(),
+          decisionReason: reason || null,
+        },
+      });
+      if (result.count === 0) {
+        throw new ValidationError("Cash lodgment state changed concurrently — please refresh and retry");
+      }
 
-    await this.applyLodgmentToBalances({
-      id: lodgment.id, branchId: lodgment.branchId, agentId: lodgment.agentId, currency: lodgment.currency,
-      confirmedAmount: finalAmount, statedAmount, varianceAmount,
+      await this.applyLodgmentToBalancesInTransaction(tx, {
+        id: lodgment.id, branchId: lodgment.branchId, agentId: lodgment.agentId, currency: lodgment.currency,
+        confirmedAmount: finalAmount, statedAmount, varianceAmount,
+      });
+      return tx.cashLodgment.findUnique({ where: { id } });
     });
 
     await auditTrailService.logAction({

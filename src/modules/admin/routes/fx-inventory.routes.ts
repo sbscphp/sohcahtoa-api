@@ -33,7 +33,7 @@ const FxInventoryRouter: Router = Router();
  *                     totalDisbursements: { type: integer }
  *                     totalLodgments: { type: integer }
  *                     pendingApprovals: { type: integer, description: Disbursements in PENDING_APPROVAL }
- *                     approvedDisbursements: { type: integer, description: Disbursements in APPROVED }
+ *                     approvedDisbursements: { type: integer, description: Disbursements in APPROVED or COMPLETED }
  *                     disbursementsByStatus: { type: object, additionalProperties: { type: integer } }
  *                     lodgmentsByStatus: { type: object, additionalProperties: { type: integer } }
  *       401:
@@ -122,9 +122,8 @@ FxInventoryRouter.get(
  *       thresholds are configured in NGN regardless of the currency being disbursed. If an ACTIVE
  *       workflow template exists for approvalType FX_CASH_DISBURSEMENT matching that NGN amount,
  *       the request is created as PENDING_APPROVAL and routed to the first stage's assignees. If
- *       no matching template exists, it's auto-approved on the admin side (status APPROVED).
- *       Either way, balances are NOT updated yet — the agent must confirm receipt of the physical
- *       cash first (see POST /api/agent/fx-inventory/disbursements/{id}/confirm-receipt).
+ *       no matching template exists, it's auto-approved on the admin side. Final approval atomically
+ *       updates HQ inventory, the Agent cash balance, and both ledgers.
  *     tags: [admin-fx-inventory]
  *     security:
  *       - bearerAuth: []
@@ -142,7 +141,7 @@ FxInventoryRouter.get(
  *               purpose: { type: string, example: "Weekly float top-up" }
  *     responses:
  *       201:
- *         description: Disbursement initiated (PENDING_APPROVAL or auto-approved; agent receipt confirmation still required either way)
+ *         description: Disbursement initiated (PENDING_APPROVAL or auto-approved and completed)
  *       400:
  *         $ref: '#/components/responses/ValidationError'
  *       401:
@@ -257,7 +256,7 @@ FxInventoryRouter.get(
  * @swagger
  * /api/admin/fx-inventory/disbursements/{id}/approve:
  *   post:
- *     summary: Approve a cash disbursement (advances to next stage, or marks APPROVED awaiting agent receipt confirmation on final approval — balances are not applied yet)
+ *     summary: Approve a cash disbursement (advances to the next stage or completes the final approval and updates balances)
  *     tags: [admin-fx-inventory]
  *     security:
  *       - bearerAuth: []

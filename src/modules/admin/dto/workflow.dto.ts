@@ -24,6 +24,7 @@ export enum ApprovalType {
   REFUND = "REFUND",
   RATE = "RATE",
   DISBURSEMENT = "DISBURSEMENT",
+  FX_CASH_DISBURSEMENT = "FX_CASH_DISBURSEMENT",
 }
 
 export interface CreateWorkflowDto {

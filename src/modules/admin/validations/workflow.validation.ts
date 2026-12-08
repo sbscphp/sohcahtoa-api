@@ -22,6 +22,7 @@ const uuidRegex = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-
 export const createWorkflowValidation = [
     body('name').notEmpty().withMessage('Workflow name is required'),
     body('type').notEmpty().withMessage('Workflow type is required').isString().withMessage('Workflow type must be a string'),
+    body('approvalType').optional().isIn(['TRANSACTION', 'REFUND', 'RATE', 'DISBURSEMENT', 'FX_CASH_DISBURSEMENT']).withMessage('Invalid approval type'),
     body('processType').optional().isIn(['RIGID_LINEAR', 'FLEXIBLE']).withMessage('Invalid process type'),
     body('hasPtaRequest').optional().isBoolean().withMessage('hasPtaRequest must be a boolean'),
     body('transactionType').optional().isString().withMessage('transactionType must be a string'),
@@ -42,4 +43,3 @@ export const updateStageTypeValidation = [
     body('name').notEmpty().withMessage('Stage type name is required').isString().withMessage('Stage type name must be a string'),
     body('description').optional().isString().withMessage('Description must be a string'),
 ];
-

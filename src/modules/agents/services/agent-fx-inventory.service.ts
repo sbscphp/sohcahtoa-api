@@ -30,12 +30,14 @@ class AgentFxInventoryService {
       throw new ValidationError("Agent must be assigned to a branch to use FX Inventory");
     }
 
+    const currency = payload.currency?.trim().toUpperCase();
+    if (!currency) {
+      throw new ValidationError("currency is required");
+    }
+
     const amount = Number(payload.amount);
     if (!amount || isNaN(amount) || amount <= 0) {
       throw new ValidationError("amount must be a positive number");
-    }
-    if (!payload.currency?.trim()) {
-      throw new ValidationError("currency is required");
     }
 
     const referenceNumber = generateTransactionReference("FXL");
@@ -44,7 +46,7 @@ class AgentFxInventoryService {
         referenceNumber,
         agentId: agent.id,
         branchId: agent.branchId,
-        currency: payload.currency,
+        currency,
         statedAmount: amount,
         notes: payload.notes || null,
         status: "PENDING_VERIFICATION",
@@ -54,9 +56,9 @@ class AgentFxInventoryService {
     // No admin_actions audit entry here — AdminAction.adminId is a hard FK to AdminUser,
     // and this is an agent-initiated action. The CashLodgment row itself (status, submittedAt)
     // is the record of this action; admin-side confirm/reject is what writes to admin_actions.
-    logger.info("Agent submitted cash lodgment", { agentId: agent.id, lodgmentId: lodgment.id, currency: payload.currency, amount });
+    logger.info("Agent submitted cash lodgment", { agentId: agent.id, lodgmentId: lodgment.id, currency, amount });
 
-    eventBus.publish(EventTypes.FX_LODGMENT_SUBMITTED, { lodgmentId: lodgment.id, agentId: agent.id, currency: payload.currency, amount });
+    eventBus.publish(EventTypes.FX_LODGMENT_SUBMITTED, { lodgmentId: lodgment.id, agentId: agent.id, currency, amount });
 
     return { ...lodgment, statedAmount: Number(lodgment.statedAmount) };
   }
@@ -91,9 +93,8 @@ class AgentFxInventoryService {
   }
 
   /**
-   * Agent confirms physical receipt of a disbursement already approved on the admin side.
-   * This is the point at which balances actually move — the agent's cash balance increases
-   * and the branch's FX inventory decreases — since the cash has now genuinely changed hands.
+   * Completes receipt confirmation for legacy disbursements approved before balances
+   * started moving atomically during final admin approval.
    */
   async confirmReceipt(agentUserId: string, disbursementId: string) {
     const agent = await this.resolveAgent(agentUserId);
@@ -104,19 +105,10 @@ class AgentFxInventoryService {
       throw new ValidationError(`Cannot confirm receipt — disbursement is currently ${disbursement.status}`);
     }
 
-    const updated = await prisma.cashDisbursement.update({
-      where: { id: disbursementId },
-      data: { status: "COMPLETED", receiptConfirmedAt: new Date() },
-    });
-
-    await prisma.cashDisbursementHistory.create({
-      data: { disbursementId, action: "RECEIPT_CONFIRMED", performedBy: agent.id },
-    });
-
-    await fxInventoryService.applyDisbursementToBalances({
+    const updated = await fxInventoryService.confirmDisbursementReceipt({
       id: disbursement.id, branchId: disbursement.branchId, agentId: disbursement.agentId,
       currency: disbursement.currency, amount: Number(disbursement.amount),
-    });
+    }, agent.id);
 
     logger.info("Agent confirmed disbursement receipt", { agentId: agent.id, disbursementId });
     eventBus.publish(EventTypes.FX_DISBURSEMENT_RECEIPT_CONFIRMED, {
@@ -127,10 +119,8 @@ class AgentFxInventoryService {
   }
 
   /**
-   * Agent rejects a disbursement they were told to expect — e.g. the cash never actually
-   * arrived. Per spec this does NOT terminate the disbursement: it stays awaiting the
-   * agent's decision (status remains APPROVED) so the agent can still confirm later once
-   * resolved. No balance change either way.
+   * Records an agent dispute for a legacy approved disbursement. New disbursements
+   * complete during final admin approval and do not use this receipt-rejection flow.
    */
   async rejectReceipt(agentUserId: string, disbursementId: string, reason: string) {
     if (!reason?.trim()) throw new ValidationError("A rejection reason is required");

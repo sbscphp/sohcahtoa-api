@@ -1567,9 +1567,13 @@ export class NotificationHandler {
 
     eventBus.on(EventTypes.FX_DISBURSEMENT_APPROVED, async (event: any) => {
       try {
-        const { disbursementId, agentId, initiatedBy } = event;
-        await notifyAdmin(initiatedBy, 'Cash Disbursement Approved', `Your cash disbursement request (${disbursementId}) has been approved and is awaiting the agent's confirmation of receipt.`);
-        await notifyAgent(agentId, 'Cash Disbursement Awaiting Your Confirmation', `A cash disbursement (${disbursementId}) has been approved for you. Please confirm receipt once you have the cash in hand.`);
+        const { disbursementId, agentId, initiatedBy, approvedBy } = event;
+        const body = `Cash disbursement (${disbursementId}) was approved and balances have been updated.`;
+        await notifyAdmin(initiatedBy, 'Cash Disbursement Approved', body);
+        if (approvedBy && approvedBy !== initiatedBy) {
+          await notifyAdmin(approvedBy, 'Cash Disbursement Approved', body);
+        }
+        await notifyAgent(agentId, 'Cash Disbursement Completed', body);
       } catch (error) {
         logger.error('Error handling FX_DISBURSEMENT_APPROVED event:', error);
       }
