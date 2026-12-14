@@ -21,6 +21,67 @@ type LogPayload = {
 };
 
 class AuditTrailService {
+  private async getWorkflowNames(items: any[]) {
+    const workflowNames = new Map<string, { name: string; approvalType: string }>();
+    const ids = [...new Set(
+      items
+        .filter((item) => String(item.resourceType || "").toUpperCase() === "WORKFLOW")
+        .map((item) => item.resourceId)
+        .filter(Boolean),
+    )];
+    if (ids.length === 0) return workflowNames;
+
+    const templates = await (prisma as any).workflowTemplate.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, name: true, approvalType: true },
+    });
+    for (const template of templates) {
+      workflowNames.set(template.id, { name: template.name, approvalType: template.approvalType });
+    }
+    return workflowNames;
+  }
+
+  private formatWorkflowAction(item: any, workflowNames: Map<string, { name: string; approvalType: string }>) {
+    const label = item.actionLabel || "";
+    const type = String(item.actionType || "").toUpperCase();
+    if (type !== "WORKFLOW_ACTIVATE" && type !== "WORKFLOW_DEACTIVATE") return label;
+
+    const workflowName =
+      item.metadata?.workflowPermissionName ||
+      item.metadata?.workflowName ||
+      item.newState?.name ||
+      item.previousState?.name ||
+      workflowNames.get(item.resourceId)?.name;
+    if (!workflowName || label.toLowerCase().includes(String(workflowName).toLowerCase())) return label;
+    return `${label}: ${workflowName}`;
+  }
+
+  private formatAffected(item: any, workflowNames: Map<string, { name: string; approvalType: string }>) {
+    const type = String(item.resourceType || "").toUpperCase();
+    const newState = item.newState || {};
+    const previousState = item.previousState || {};
+
+    if (type === "WORKFLOW") {
+      const workflow = workflowNames.get(item.resourceId);
+      const workflowName =
+        item.metadata?.workflowPermissionName ||
+        item.metadata?.workflowName ||
+        newState.name ||
+        previousState.name ||
+        workflow?.name;
+      const approvalType =
+        item.metadata?.approvalType ||
+        newState.approvalType ||
+        previousState.approvalType ||
+        workflow?.approvalType;
+      if (workflowName && approvalType) return `${workflowName} (${approvalType})`;
+      if (workflowName) return workflowName;
+      return `Workflow #${item.resourceId}`;
+    }
+
+    return item.resourceId || "";
+  }
+
   async logAction(payload: LogPayload) {
     const data: any = {
       adminId: payload.adminId,
@@ -127,11 +188,44 @@ class AuditTrailService {
           resourceType: true,
           resourceId: true,
           status: true,
+          previousState: true,
+          newState: true,
+          metadata: true,
           admin: { select: { id: true, fullName: true, email: true, departmentId: true } },
         },
       }),
     ]);
-    return { data: items, meta: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+    const workflowNames = await this.getWorkflowNames(items);
+    const data = (items || []).map((item: any) => {
+      const { previousState, newState, metadata, ...auditItem } = item;
+      const isWorkflow = String(item.resourceType || "").toUpperCase() === "WORKFLOW";
+      const workflowName =
+        metadata?.workflowPermissionName ||
+        metadata?.workflowName ||
+        newState?.name ||
+        previousState?.name ||
+        workflowNames.get(item.resourceId)?.name;
+      return {
+        ...auditItem,
+        actionLabel: this.formatWorkflowAction(item, workflowNames),
+        affectedSystem: this.formatAffected(item, workflowNames),
+        ...(isWorkflow
+          ? {
+              workflowName: workflowName || null,
+              workflowApprovalType:
+                metadata?.approvalType ||
+                newState?.approvalType ||
+                previousState?.approvalType ||
+                workflowNames.get(item.resourceId)?.approvalType ||
+                null,
+              workflowPreviousStatus:
+                metadata?.previousStatus || previousState?.status || null,
+              workflowNewStatus: metadata?.newStatus || newState?.status || null,
+            }
+          : {}),
+      };
+    });
+    return { data, meta: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }
 
   async export(filters: any = {}) {
@@ -179,6 +273,7 @@ class AuditTrailService {
       : [];
     const deptMap = new Map<string, string>();
     for (const d of departments as any[]) deptMap.set(d.id, d.name);
+    const workflowNames = await this.getWorkflowNames(items);
     const toTitle = (s: string | null | undefined) => {
       if (!s) return "";
       const up = String(s).toUpperCase();
@@ -219,6 +314,8 @@ class AuditTrailService {
         if (fullName) return `Admin: ${fullName}`;
         if (email) return `Admin: ${email}`;
         return `User Management #${i.resourceId}`;
+      } else if (type === "WORKFLOW") {
+        return this.formatAffected(i, workflowNames);
       }
       return i.resourceId || "";
     };
@@ -229,9 +326,25 @@ class AuditTrailService {
         timeStamp: i.performedAt,
         actionBy,
         moduleAffected: i.resourceType || "",
-        actionTaken: i.actionLabel || "",
+        actionTaken: this.formatWorkflowAction(i, workflowNames),
         affectedSystem: formatAffected(i),
         status: toTitle(i.status),
+        workflowName:
+          i.metadata?.workflowPermissionName ||
+          i.metadata?.workflowName ||
+          i.newState?.name ||
+          i.previousState?.name ||
+          workflowNames.get(i.resourceId)?.name ||
+          null,
+        workflowApprovalType:
+          i.metadata?.approvalType ||
+          i.newState?.approvalType ||
+          i.previousState?.approvalType ||
+          workflowNames.get(i.resourceId)?.approvalType ||
+          null,
+        previousState: i.previousState,
+        newState: i.newState,
+        metadata: i.metadata,
       };
     });
   }

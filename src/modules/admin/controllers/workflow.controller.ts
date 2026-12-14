@@ -19,15 +19,35 @@ class WorkflowController {
       throw new Error("Authenticated admin context is missing");
     }
 
+    const previousTemplate = previousState as { name?: string; approvalType?: string; status?: string } | null;
+    const currentTemplate = newState as { name?: string; approvalType?: string; status?: string } | null;
+    const workflowName = currentTemplate?.name || previousTemplate?.name;
+    const isStatusChange =
+      actionType === ActionType.WORKFLOW_ACTIVATE || actionType === ActionType.WORKFLOW_DEACTIVATE;
+    const actionLabel = String(actionType).replace(/_/g, " ");
+
     await auditTrailService.logAction({
       adminId,
       actionType,
-      actionLabel: String(actionType).replace(/_/g, " "),
+      actionLabel: workflowName && isStatusChange ? `${actionLabel}: ${workflowName}` : actionLabel,
       resourceType: "WORKFLOW",
       resourceId,
       previousState,
       newState,
-      metadata: { resourceType },
+      metadata: {
+        resourceType,
+        ...(workflowName ? { workflowName } : {}),
+        ...(currentTemplate?.approvalType || previousTemplate?.approvalType
+          ? { approvalType: currentTemplate?.approvalType || previousTemplate?.approvalType }
+          : {}),
+        ...(isStatusChange
+          ? {
+              workflowPermissionName: workflowName || null,
+              previousStatus: previousTemplate?.status || null,
+              newStatus: currentTemplate?.status || null,
+            }
+          : {}),
+      },
       ipAddress: req.ip,
       userAgent: req.get("user-agent") || undefined,
     });
