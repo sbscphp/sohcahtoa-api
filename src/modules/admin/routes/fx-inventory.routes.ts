@@ -83,9 +83,18 @@ FxInventoryRouter.get(
  *     tags: [admin-fx-inventory]
  *     security:
  *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: dateFrom
+ *         schema: { type: string, format: date }
+ *         description: Include net balance movements from the start of this date.
+ *       - in: query
+ *         name: dateTo
+ *         schema: { type: string, format: date }
+ *         description: Include net balance movements through the end of this date.
  *     responses:
  *       200:
- *         description: Total inventory retrieved successfully
+ *         description: Total inventory retrieved successfully. With date filters, totals are net movements within the selected period; without filters, totals are current balances.
  *         content:
  *           application/json:
  *             schema:
@@ -230,6 +239,51 @@ FxInventoryRouter.post(
   requirePermission({ module: "FX_INVENTORY", feature: "MODULE", action: "create" }),
   fxInventoryController.initiateDisbursement
 );
+
+/**
+ * @swagger
+ * /api/admin/fx-inventory/disbursements/export:
+ *   get:
+ *     summary: Export cash disbursements as CSV
+ *     description: Exports all matching disbursements using the same filters as the list endpoint. Pagination parameters are ignored.
+ *     tags: [admin-fx-inventory]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: agentId
+ *         schema: { type: string, format: uuid }
+ *       - in: query
+ *         name: branchId
+ *         schema: { type: string, format: uuid }
+ *       - in: query
+ *         name: status
+ *         schema: { type: string }
+ *       - in: query
+ *         name: currency
+ *         schema: { type: string, example: USD }
+ *       - in: query
+ *         name: search
+ *         schema: { type: string }
+ *       - in: query
+ *         name: dateFrom
+ *         schema: { type: string, example: "2026-11-01" }
+ *       - in: query
+ *         name: dateTo
+ *         schema: { type: string, example: "2026-11-30" }
+ *     responses:
+ *       200:
+ *         description: CSV export
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ */
+FxInventoryRouter.get(
+  "/disbursements/export",
+  authenticate,
+  requirePermission({ module: "FX_INVENTORY", feature: "MODULE", action: "export" }),
+  fxInventoryController.exportDisbursements
+);
+
 /**
  * @swagger
  * /api/admin/fx-inventory/disbursements:
@@ -251,6 +305,9 @@ FxInventoryRouter.post(
  *       - in: query
  *         name: currency
  *         schema: { type: string, example: USD }
+ *       - in: query
+ *         name: search
+ *         schema: { type: string }
  *       - in: query
  *         name: dateFrom
  *         schema: { type: string, example: "2026-11-01" }

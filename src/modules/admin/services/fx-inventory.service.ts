@@ -25,22 +25,60 @@ class FxInventoryService {
     return { branchId, currency, balance: row ? Number(row.balance) : 0 };
   }
 
-  async getTotalInventoryByCurrency() {
-    const [hqBalances, agentBalances] = await Promise.all([
-      prisma.fxInventoryBalance.findMany({
-        include: { branch: { select: { id: true, name: true, branchCode: true } } },
-      }),
-      prisma.agentCashBalance.findMany({
-        include: {
-          agent: {
-            select: {
-              id: true,
-              branch: { select: { id: true, name: true, branchCode: true } },
-            },
-          },
-        },
-      }),
-    ]);
+  async getTotalInventoryByCurrency(filters: { dateFrom?: string; dateTo?: string } = {}) {
+    const dateRange: { gte?: Date; lte?: Date } = {};
+    if (filters.dateFrom) dateRange.gte = parseDateFilter(filters.dateFrom);
+    if (filters.dateTo) dateRange.lte = parseDateFilter(filters.dateTo, true);
+    if (dateRange.gte && dateRange.lte && dateRange.gte > dateRange.lte) {
+      throw new ValidationError("dateFrom must be earlier than or equal to dateTo");
+    }
+
+    const hasDateRange = Boolean(filters.dateFrom || filters.dateTo);
+    const [hqRows, agentRows] = await Promise.all(
+      hasDateRange
+        ? [
+            prisma.fxInventoryEntry.findMany({
+              where: { createdAt: dateRange },
+              include: {
+                balance: {
+                  include: {
+                    branch: { select: { id: true, name: true, branchCode: true } },
+                  },
+                },
+              },
+            }),
+            prisma.agentCashEntry.findMany({
+              where: { createdAt: dateRange },
+              include: {
+                agentBalance: {
+                  include: {
+                    agent: {
+                      select: {
+                        id: true,
+                        branch: { select: { id: true, name: true, branchCode: true } },
+                      },
+                    },
+                  },
+                },
+              },
+            }),
+          ]
+        : [
+            prisma.fxInventoryBalance.findMany({
+              include: { branch: { select: { id: true, name: true, branchCode: true } } },
+            }),
+            prisma.agentCashBalance.findMany({
+              include: {
+                agent: {
+                  select: {
+                    id: true,
+                    branch: { select: { id: true, name: true, branchCode: true } },
+                  },
+                },
+              },
+            }),
+          ],
+    );
 
     type BranchTotals = {
       branchId: string | null;
@@ -88,22 +126,32 @@ class FxInventoryService {
     };
     const toCents = (amount: unknown) => Math.round(Number(amount) * 100);
 
-    for (const row of hqBalances) {
+    for (const row of hqRows) {
       const totals = getCurrency(row.currency);
-      const branchTotals = getBranch(totals, row.branch);
-      const cents = toCents(row.balance);
+      const branch = hasDateRange ? row.balance.branch : row.branch;
+      const amount = hasDateRange
+        ? (row.type === "CREDIT" ? 1 : -1) * Number(row.amount)
+        : Number(row.balance);
+      const branchTotals = getBranch(totals, branch);
+      const cents = toCents(amount);
       totals.hqBalanceCents += cents;
       branchTotals.hqBalanceCents += cents;
     }
 
-    for (const row of agentBalances) {
+    for (const row of agentRows) {
       const totals = getCurrency(row.currency);
-      const branch = row.agent.branch;
+      const agent = hasDateRange ? row.agentBalance.agent : row.agent;
+      const branch = agent.branch;
+      const amount = hasDateRange
+        ? (row.type === "CREDIT" ? 1 : -1) * Number(row.amount)
+        : Number(row.balance);
       const branchTotals = getBranch(totals, branch);
-      const cents = toCents(row.balance);
+      const cents = toCents(amount);
       totals.agentBalanceCents += cents;
       branchTotals.agentBalanceCents += cents;
-      if (cents !== 0) branchTotals.agentIds.add(row.agent.id);
+      if (hasDateRange ? Number(row.amount) !== 0 : cents !== 0) {
+        branchTotals.agentIds.add(agent.id);
+      }
     }
 
     const asAmount = (cents: number) => cents / 100;
@@ -502,7 +550,7 @@ class FxInventoryService {
     return { ...disbursement, amount: Number(disbursement.amount) };
   }
 
-  async listDisbursements(filters: { status?: string; branchId?: string; agentId?: string; currency?: string; search?: string; dateFrom?: string; dateTo?: string; page?: number; limit?: number } = {}) {
+  async listDisbursements(filters: { status?: string; branchId?: string; agentId?: string; currency?: string; search?: string; dateFrom?: string; dateTo?: string; page?: number; limit?: number; all?: boolean } = {}) {
     const page = Math.max(1, filters.page || 1);
     const limit = Math.max(1, Math.min(100, filters.limit || 20));
     const where: any = {};
@@ -520,10 +568,17 @@ class FxInventoryService {
     const [rows, total] = await Promise.all([
       prisma.cashDisbursement.findMany({
         where,
-        include: { agent: { select: { name: true, email: true } } },
+        include: {
+          agent: {
+            select: {
+              name: true,
+              email: true,
+              branch: { select: { name: true, branchCode: true } },
+            },
+          },
+        },
         orderBy: { createdAt: "desc" },
-        skip: (page - 1) * limit,
-        take: limit,
+        ...(filters.all ? {} : { skip: (page - 1) * limit, take: limit }),
       }),
       prisma.cashDisbursement.count({ where }),
     ]);
@@ -534,7 +589,10 @@ class FxInventoryService {
         referenceNumber: r.referenceNumber,
         agentId: r.agentId,
         agentName: r.agent?.name ?? null,
+        agentEmail: r.agent?.email ?? null,
         branchId: r.branchId,
+        branchName: r.agent?.branch?.name ?? null,
+        branchCode: r.agent?.branch?.branchCode ?? null,
         currency: r.currency,
         amount: Number(r.amount),
         purpose: r.purpose,

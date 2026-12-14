@@ -13,8 +13,11 @@ class FxInventoryController {
     res.json(successResponse(data));
   });
 
-  getTotalInventory = asyncHandler(async (_req: Request, res: Response) => {
-    const data = await fxInventoryService.getTotalInventoryByCurrency();
+  getTotalInventory = asyncHandler(async (req: Request, res: Response) => {
+    const data = await fxInventoryService.getTotalInventoryByCurrency({
+      dateFrom: req.query.dateFrom as string | undefined,
+      dateTo: req.query.dateTo as string | undefined,
+    });
     res.json(successResponse(data));
   });
 
@@ -158,6 +161,32 @@ class FxInventoryController {
       limit: req.query.limit ? parseInt(req.query.limit as string) : undefined,
     });
     res.json(successResponse(data.data, { pagination: data.pagination }));
+  });
+
+  exportDisbursements = asyncHandler(async (req: Request, res: Response) => {
+    const { data } = await fxInventoryService.listDisbursements({
+      currency: req.query.currency as string | undefined,
+      search: (req.query.search || req.query.keyword) as string | undefined,
+      dateFrom: req.query.dateFrom as string | undefined,
+      dateTo: req.query.dateTo as string | undefined,
+      status: req.query.status as string | undefined,
+      branchId: req.query.branchId as string | undefined,
+      agentId: req.query.agentId as string | undefined,
+      all: true,
+    });
+    streamCsv(res, "cash-disbursements.csv", [
+      { header: "Reference", select: (r: any) => r.referenceNumber },
+      { header: "Agent", select: (r: any) => r.agentName },
+      { header: "Agent Email", select: (r: any) => r.agentEmail },
+      { header: "Branch", select: (r: any) => r.branchName },
+      { header: "Currency", select: (r: any) => r.currency },
+      { header: "Amount Disbursed", select: (r: any) => r.amount },
+      { header: "Purpose", select: (r: any) => r.purpose ?? "" },
+      { header: "Status", select: (r: any) => r.status },
+      { header: "Date Disbursed", select: (r: any) => r.initiatedAt },
+      { header: "Date Approved", select: (r: any) => r.approvedAt ?? "" },
+      { header: "Decision Reason", select: (r: any) => r.decisionReason ?? "" },
+    ], data as any[]);
   });
 
   getDisbursementForApproval = asyncHandler(async (req: Request, res: Response) => {
