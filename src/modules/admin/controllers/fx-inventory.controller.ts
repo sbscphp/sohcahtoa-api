@@ -13,6 +13,11 @@ class FxInventoryController {
     res.json(successResponse(data));
   });
 
+  getTotalInventory = asyncHandler(async (_req: Request, res: Response) => {
+    const data = await fxInventoryService.getTotalInventoryByCurrency();
+    res.json(successResponse(data));
+  });
+
   // ── Agent-level FX inventory (Outlet Management → Agent FX Inventory) ─────
 
   private dateFilters(req: Request) {

@@ -25,6 +25,111 @@ class FxInventoryService {
     return { branchId, currency, balance: row ? Number(row.balance) : 0 };
   }
 
+  async getTotalInventoryByCurrency() {
+    const [hqBalances, agentBalances] = await Promise.all([
+      prisma.fxInventoryBalance.findMany({
+        include: { branch: { select: { id: true, name: true, branchCode: true } } },
+      }),
+      prisma.agentCashBalance.findMany({
+        include: {
+          agent: {
+            select: {
+              id: true,
+              branch: { select: { id: true, name: true, branchCode: true } },
+            },
+          },
+        },
+      }),
+    ]);
+
+    type BranchTotals = {
+      branchId: string | null;
+      branchName: string;
+      branchCode: string | null;
+      hqBalanceCents: number;
+      agentBalanceCents: number;
+      agentIds: Set<string>;
+    };
+    type CurrencyTotals = {
+      currency: string;
+      hqBalanceCents: number;
+      agentBalanceCents: number;
+      branches: Map<string, BranchTotals>;
+    };
+
+    const currencies = new Map<string, CurrencyTotals>();
+    const getCurrency = (currency: string) => {
+      const code = currency.toUpperCase();
+      let totals = currencies.get(code);
+      if (!totals) {
+        totals = { currency: code, hqBalanceCents: 0, agentBalanceCents: 0, branches: new Map() };
+        currencies.set(code, totals);
+      }
+      return totals;
+    };
+    const getBranch = (
+      totals: CurrencyTotals,
+      branch: { id: string; name: string; branchCode: string } | null,
+    ) => {
+      const key = branch?.id ?? "unassigned";
+      let result = totals.branches.get(key);
+      if (!result) {
+        result = {
+          branchId: branch?.id ?? null,
+          branchName: branch?.name ?? "Unassigned",
+          branchCode: branch?.branchCode ?? null,
+          hqBalanceCents: 0,
+          agentBalanceCents: 0,
+          agentIds: new Set(),
+        };
+        totals.branches.set(key, result);
+      }
+      return result;
+    };
+    const toCents = (amount: unknown) => Math.round(Number(amount) * 100);
+
+    for (const row of hqBalances) {
+      const totals = getCurrency(row.currency);
+      const branchTotals = getBranch(totals, row.branch);
+      const cents = toCents(row.balance);
+      totals.hqBalanceCents += cents;
+      branchTotals.hqBalanceCents += cents;
+    }
+
+    for (const row of agentBalances) {
+      const totals = getCurrency(row.currency);
+      const branch = row.agent.branch;
+      const branchTotals = getBranch(totals, branch);
+      const cents = toCents(row.balance);
+      totals.agentBalanceCents += cents;
+      branchTotals.agentBalanceCents += cents;
+      if (cents !== 0) branchTotals.agentIds.add(row.agent.id);
+    }
+
+    const asAmount = (cents: number) => cents / 100;
+    return {
+      currencies: [...currencies.values()]
+        .sort((a, b) => a.currency.localeCompare(b.currency))
+        .map((totals) => ({
+          currency: totals.currency,
+          totalBalance: asAmount(totals.hqBalanceCents + totals.agentBalanceCents),
+          hqBalance: asAmount(totals.hqBalanceCents),
+          agentBalance: asAmount(totals.agentBalanceCents),
+          branches: [...totals.branches.values()]
+            .map((branch) => ({
+              branchId: branch.branchId,
+              branchName: branch.branchName,
+              branchCode: branch.branchCode,
+              totalBalance: asAmount(branch.hqBalanceCents + branch.agentBalanceCents),
+              hqBalance: asAmount(branch.hqBalanceCents),
+              agentBalance: asAmount(branch.agentBalanceCents),
+              agentCount: branch.agentIds.size,
+            }))
+            .sort((a, b) => a.branchName.localeCompare(b.branchName)),
+        })),
+    };
+  }
+
   async listInventoryBalances(filters: { branchId?: string; currency?: string } = {}) {
     const where: any = {};
     if (filters.branchId) where.branchId = filters.branchId;

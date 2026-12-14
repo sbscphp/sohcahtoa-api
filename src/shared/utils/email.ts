@@ -31,6 +31,7 @@ export interface EmailConfig {
 const TEMPLATES = {
   // OTP templates — Variables: shared + otp_digit_1…otp_digit_6, expiry_minutes
   verifyEmailOtp:            process.env.TERMII_TEMPLATE_ID_VERIFY_EMAIL_OTP            || '',
+  loginOtp:                  process.env.TERMII_TEMPLATE_ID_LOGIN_OTP                  || '',
   resetPasswordOtp:          process.env.TERMII_TEMPLATE_ID_RESET_PASSWORD_OTP          || '',
 
   // Agent / Admin onboarding
@@ -228,12 +229,10 @@ class EmailService {
 
     {
       try {
-        const isPasswordReset  = purpose === 'PASSWORD_RESET';
-        const isChangePassword = purpose === 'CHANGE_PASSWORD';
         const templateKey: keyof typeof TEMPLATES =
-          isPasswordReset  ? 'resetPasswordOtp' :
-          isChangePassword ? 'verifyEmailOtp'   :   // change-password-otp shares verifyEmailOtp key
-                             'verifyEmailOtp';
+          purpose === 'PASSWORD_RESET' ? 'resetPasswordOtp' :
+          purpose === 'LOGIN' ? 'loginOtp' :
+          'verifyEmailOtp';
         const templateId = TEMPLATES[templateKey];
 
         otpLogger.info('Sending OTP email', {

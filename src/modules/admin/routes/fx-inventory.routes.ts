@@ -76,6 +76,57 @@ FxInventoryRouter.get(
 
 /**
  * @swagger
+ * /api/admin/fx-inventory/summary:
+ *   get:
+ *     summary: Total FX inventory by currency and branch
+ *     description: Combines HQ inventory balances and agent cash balances; each branch reports both components and the combined amount.
+ *     tags: [admin-fx-inventory]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Total inventory retrieved successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     currencies:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           currency: { type: string, example: USD }
+ *                           totalBalance: { type: number, example: 120000 }
+ *                           hqBalance: { type: number, example: 25000 }
+ *                           agentBalance: { type: number, example: 95000 }
+ *                           branches:
+ *                             type: array
+ *                             items:
+ *                               type: object
+ *                               properties:
+ *                                 branchId: { type: string, nullable: true }
+ *                                 branchName: { type: string, example: Lagos VI }
+ *                                 branchCode: { type: string, nullable: true }
+ *                                 totalBalance: { type: number, example: 50000 }
+ *                                 hqBalance: { type: number, example: 10000 }
+ *                                 agentBalance: { type: number, example: 40000 }
+ *                                 agentCount: { type: integer, example: 3 }
+ *       401:
+ *         $ref: '#/components/responses/UnauthorizedError'
+ */
+FxInventoryRouter.get(
+  "/summary",
+  authenticate,
+  requirePermission({ module: "FX_INVENTORY", feature: "MODULE", action: "view" }),
+  fxInventoryController.getTotalInventory
+);
+
+/**
+ * @swagger
  * /api/admin/fx-inventory/history:
  *   get:
  *     summary: List FX Inventory ledger entries (cash movement audit trail)
