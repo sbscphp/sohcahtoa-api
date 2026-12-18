@@ -243,6 +243,22 @@ export const NotificationTemplates = {
     actionUrl: `transactions/detail/${data.referenceNumber}`,
   }),
 
+  PREPAID_CARD_APPROVED: (data: { referenceNumber: string; pickupStation: string }): NotificationTemplate => ({
+    title: 'Prepaid Card Approved 💳',
+    body: `Your prepaid card for transaction ${data.referenceNumber} has been approved. You can collect it at ${data.pickupStation}.`,
+    channel: NotificationChannel.ALL,
+    priority: NotificationPriority.HIGH,
+    actionUrl: `transactions/detail/${data.referenceNumber}`,
+  }),
+
+  PREPAID_CARD_REJECTED: (data: { referenceNumber: string; reason: string }): NotificationTemplate => ({
+    title: 'Prepaid Card Request Declined',
+    body: `Your prepaid card request for transaction ${data.referenceNumber} was declined. Reason: ${data.reason}`,
+    channel: NotificationChannel.ALL,
+    priority: NotificationPriority.HIGH,
+    actionUrl: `transactions/detail/${data.referenceNumber}`,
+  }),
+
   BANK_TRANSFER_INITIATED: (data: { referenceNumber: string; bank: string }): NotificationTemplate => ({
     title: 'Bank Transfer Initiated',
     body: `Bank transfer to ${data.bank} for transaction ${data.referenceNumber} has been initiated.`,

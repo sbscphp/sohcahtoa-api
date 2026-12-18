@@ -624,10 +624,20 @@ class FxInventoryService {
     const currentInventory = await this.getInventoryBalance(disbursement.branchId, disbursement.currency);
     const amount = Number(disbursement.amount);
 
-    const [approvalProcess, workflowLine] = await Promise.all([
+    const [approvalProcess, workflowLine, inventoryEntry] = await Promise.all([
       this.buildApprovalProcess(disbursement, adminId),
       this.buildWorkflowLine(disbursement),
+      prisma.fxInventoryEntry.findFirst({
+        where: { sourceType: "CASH_DISBURSEMENT", sourceId: disbursement.id },
+        orderBy: { createdAt: "desc" },
+        select: { balanceAfter: true },
+      }),
     ]);
+    const balanceAfterDisbursement = inventoryEntry
+      ? Number(inventoryEntry.balanceAfter)
+      : disbursement.status === "PENDING_APPROVAL"
+        ? currentInventory.balance - amount
+        : currentInventory.balance;
 
     return {
       id: disbursement.id,
@@ -640,7 +650,7 @@ class FxInventoryService {
       requestedAt: disbursement.initiatedAt,
       initiator: initiator ? { name: initiator.fullName, email: initiator.email } : null,
       currentInventoryBalance: currentInventory.balance,
-      balanceAfterDisbursement: currentInventory.balance - amount,
+      balanceAfterDisbursement,
       approvalProcess,
       workflowLine,
     };

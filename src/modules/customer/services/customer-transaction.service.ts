@@ -7,6 +7,7 @@ import { NotFoundError, ValidationError, expireExpiredRates } from '../../../sha
 
 import auditService from '../../audit/services/audit.service';
 import { workflowService } from '../../admin/services/workflow.service';
+import { cardPickupService } from '../../admin/services/card-pickup.service';
 import { createLogger } from '../../../shared/utils/logger';
 import { TransactionStatus } from '../../../shared/types/transaction';
 import { buildRateWhereClause, rateSelectFields } from '../../../shared/utils/rate-filters';
@@ -281,6 +282,14 @@ export class CustomerTransactionService {
     }
     if (disbursementOption === 'CARD_AND_CASH' && !pickupLocation) {
       throw new ValidationError('A pickup location is required when selecting Card + Cash disbursement');
+    }
+    // Cards are collected from a pickup station after admin approval
+    const isCardDisbursement = disbursementOption === 'CARD' || disbursementOption === 'CARD_AND_CASH';
+    if (isCardDisbursement) {
+      if (!pickupLocation?.id) {
+        throw new ValidationError('A pickup location is required to collect your prepaid card');
+      }
+      await cardPickupService.assertStationAvailable(pickupLocation.id);
     }
 
     // CARD_AND_CASH: cash component = 25% of amount, capped at $500 equivalent
@@ -693,6 +702,15 @@ export class CustomerTransactionService {
         });
         throw error;
       }
+    }
+
+    // Queue the card for admin approval at the chosen pickup station
+    if (isCardDisbursement && pickupLocation?.id) {
+      await cardPickupService.createForTransaction({
+        transactionId: transaction.id,
+        userId,
+        pickupStationId: pickupLocation.id,
+      });
     }
 
     // Fetch any already-uploaded documents for this transaction
@@ -1513,6 +1531,12 @@ export class CustomerTransactionService {
           cashPickup: {
             select: { pickupLocation: true, status: true, scheduledPickupDate: true, scheduledPickupTime: true },
           },
+          cardPickupRequest: {
+            select: {
+              status: true, rejectionReason: true, reviewedAt: true, createdAt: true,
+              pickupStation: { select: { id: true, name: true, address: true, state: true } },
+            },
+          },
           steps: {
             where: { step: 'PERSONAL_INFO' as any },
             select: { data: true },
@@ -1537,7 +1561,7 @@ export class CustomerTransactionService {
 
     // Attach the transaction group label and beneficiary details to each row
     const data = transactions.map((t) => {
-      const { steps, ...rest } = t;
+      const { steps, cardPickupRequest, ...rest } = t;
       const personalInfoData = steps?.[0]?.data as any;
       const stepPickupLocation = personalInfoData?.pickupLocation as any ?? null;
       return {
@@ -1549,6 +1573,7 @@ export class CustomerTransactionService {
               scheduledPickupTime: t.cashPickup.scheduledPickupTime ?? stepPickupLocation?.scheduledPickupTime ?? null,
             }
           : null,
+        cardPickup: this.formatCardPickup(cardPickupRequest),
         group: this.resolveTransactionGroup(t.type as string, t.transactionMode),
         beneficiaryDetails: personalInfoData?.beneficiaryDetails || null,
       };
@@ -1701,6 +1726,24 @@ export class CustomerTransactionService {
   /**
    * Get a single transaction details
    */
+  /** Customer-facing view of a card pickup request; never exposes issuer or reviewer identifiers. */
+  private formatCardPickup(r: any) {
+    if (!r) return null;
+    const messages: Record<string, string> = {
+      PENDING_APPROVAL: 'Your card request is awaiting approval.',
+      APPROVED: `Your card is approved. Collect it at ${r.pickupStation?.name ?? 'your selected pickup location'}.`,
+      REJECTED: 'Your card request was declined.',
+    };
+    return {
+      status: r.status,
+      message: messages[r.status] ?? null,
+      pickupStation: r.pickupStation ?? null,
+      rejectionReason: r.status === 'REJECTED' ? r.rejectionReason ?? null : null,
+      reviewedAt: r.reviewedAt ?? null,
+      requestedAt: r.createdAt ?? null,
+    };
+  }
+
   async getTransactionDetails(transactionId: string, userId: string) {
     logger.info(`[getTransactionDetails] Fetching transaction details`, {
       transactionId,
@@ -1735,6 +1778,7 @@ export class CustomerTransactionService {
         },
         cashPickup: true,
         prepaidCard: true,
+        cardPickupRequest: { include: { pickupStation: { select: { id: true, name: true, address: true, state: true } } } },
       },
     });
 
@@ -2029,6 +2073,7 @@ export class CustomerTransactionService {
         transactionAmount
       ),
       pickupLocation: stepPickupLocation ?? null,
+      cardPickup: this.formatCardPickup((transaction as any).cardPickupRequest),
       cashPickup: transaction.cashPickup
         ? {
             ...transaction.cashPickup,

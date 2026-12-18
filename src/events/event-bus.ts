@@ -158,6 +158,8 @@ export const EventTypes = {
   FX_LODGMENT_SUBMITTED: 'fx.lodgment.submitted',
   FX_LODGMENT_CONFIRMED: 'fx.lodgment.confirmed',
   FX_LODGMENT_REJECTED: 'fx.lodgment.rejected',
+  PREPAID_CARD_APPROVED: 'prepaid.card.approved',
+  PREPAID_CARD_REJECTED: 'prepaid.card.rejected',
 } as const;
 
 export type EventType = typeof EventTypes[keyof typeof EventTypes];

@@ -29,6 +29,7 @@ import { signFileUrls } from './shared/middleware/sign-file-urls';
 import notificationRoutes from './modules/notifications/routes/notification.routes';
 import providusWebhookRoutes from './modules/payments/routes/providus-webhook.routes';
 import adminCardsRoutes from './modules/admin/routes/cards.routes';
+import adminCardPickupRoutes from './modules/admin/routes/card-pickup.routes';
 import adminVirtualAccountRoutes from './modules/admin/routes/virtual-account.routes';
 import customerVirtualAccountRoutes from './modules/customer/routes/customer-virtual-account.routes';
 import settlementManagementRoutes from './modules/admin/routes/settlement-management.routes';
@@ -164,6 +165,7 @@ export const createApp = async (): Promise<Application> => {
   logger.info('Providus webhook routes registered');
 
   app.use('/api/admin/cards', adminCardsRoutes);
+  app.use('/api/admin/card-pickups', adminCardPickupRoutes);
   logger.info('Admin card routes registered');
 
   app.use('/api/admin/virtual-accounts', adminVirtualAccountRoutes);

@@ -612,6 +612,8 @@ model PickupStation {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  cardPickupRequests CardPickupRequest[]
+
   @@index([name])
   @@index([state])
   @@index([region])
@@ -853,6 +855,7 @@ model Transaction {
   history        TransactionHistory[]
   cashPickup     CashPickup?
   prepaidCard    PrepaidCard?
+  cardPickupRequest CardPickupRequest?
   receipt        Receipt?
   settlement     Settlement?
   bankAccounts   TransactionBankAccount[]
@@ -1026,6 +1029,29 @@ model PrepaidCard {
 
   @@index([cardNumber])
   @@map("prepaid_cards")
+}
+
+model CardPickupRequest {
+  id               String    @id @default(uuid())
+  transactionId    String    @unique
+  userId           String
+  pickupStationId  String
+  status           String    @default("PENDING_APPROVAL") // PENDING_APPROVAL | APPROVED | REJECTED
+  issuerRequestId  String?   // CardInfra card-request id, set once admin approves
+  issuerRequestNo  String?
+  reviewedBy       String?
+  reviewedAt       DateTime?
+  rejectionReason  String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  transaction   Transaction   @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  pickupStation PickupStation @relation(fields: [pickupStationId], references: [id])
+
+  @@index([status])
+  @@index([pickupStationId])
+  @@index([userId])
+  @@map("card_pickup_requests")
 }
 
 model Receipt {

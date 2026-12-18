@@ -870,6 +870,48 @@ export class NotificationHandler {
     });
     */
 
+    eventBus.on(EventTypes.PREPAID_CARD_APPROVED, async (event: any) => {
+      try {
+        const template = NotificationTemplates.PREPAID_CARD_APPROVED({
+          referenceNumber: event.referenceNumber,
+          pickupStation: event.pickupStationName,
+        });
+        await notificationService.sendNotification({
+          userId: event.userId,
+          type: NotificationType.PUSH,
+          channel: NotificationChannel.ALL,
+          priority: template.priority,
+          title: template.title,
+          body: template.body,
+          data: { actionUrl: template.actionUrl },
+          transactionId: event.transactionId,
+        });
+      } catch (error) {
+        logger.error('Error sending prepaid card approved notification:', error);
+      }
+    });
+
+    eventBus.on(EventTypes.PREPAID_CARD_REJECTED, async (event: any) => {
+      try {
+        const template = NotificationTemplates.PREPAID_CARD_REJECTED({
+          referenceNumber: event.referenceNumber,
+          reason: event.reason,
+        });
+        await notificationService.sendNotification({
+          userId: event.userId,
+          type: NotificationType.PUSH,
+          channel: NotificationChannel.ALL,
+          priority: template.priority,
+          title: template.title,
+          body: template.body,
+          data: { actionUrl: template.actionUrl },
+          transactionId: event.transactionId,
+        });
+      } catch (error) {
+        logger.error('Error sending prepaid card rejected notification:', error);
+      }
+    });
+
     // Note: PREPAID_CARD_ISSUED event not yet defined in EventTypes
     // Uncomment when event is added to EventTypes
     /*
